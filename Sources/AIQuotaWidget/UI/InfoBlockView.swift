@@ -84,11 +84,17 @@ struct InfoBlockView: View {
                 }
                 .menuStyle(.borderlessButton)
             } else {
-                Text(snapshot.primaryText)
+                Text(snapshot.cursorRequestCount?.text(settings.language) ?? snapshot.primaryText)
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+            }
+
+            if snapshot.mode != .legacy, let count = snapshot.cursorRequestCount {
+                Text(count.text(settings.language))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.85))
             }
 
             HStack(spacing: 4) {
@@ -100,10 +106,10 @@ struct InfoBlockView: View {
             .foregroundStyle(.white.opacity(0.8))
 
             if let plan = snapshot.planName {
-                Text("\(settings.t("plan.label")): \(plan)" + (settings.selectedTab == .cursor ? " (\(settings.cursorBillingMode == .api ? settings.t("cursor.billingMode.api") : settings.t("cursor.billingMode.auto")))" : ""))
+                Text("\(settings.t("plan.label")): \(plan)" + (settings.selectedTab == .cursor && snapshot.mode == .usageBased ? " (\(settings.cursorBillingMode == .api ? settings.t("cursor.billingMode.api") : settings.t("cursor.billingMode.auto")))" : ""))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
-            } else if settings.selectedTab == .cursor {
+            } else if settings.selectedTab == .cursor && snapshot.mode == .usageBased {
                 Text("\(settings.t("settings.cursorBillingMode")): \(settings.cursorBillingMode == .api ? settings.t("cursor.billingMode.api") : settings.t("cursor.billingMode.auto"))")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))

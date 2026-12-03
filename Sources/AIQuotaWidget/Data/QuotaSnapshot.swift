@@ -58,18 +58,52 @@ struct RecentRequest: Equatable, Identifiable {
     let id: String
     let model: String
     let timestamp: Date
-    let inputTokens: Int
-    let outputTokens: Int
-    let cacheReadTokens: Int
-    let cacheWriteTokens: Int
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cacheReadTokens: Int?
+    let cacheWriteTokens: Int?
 
-    var totalTokens: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
+    var reportedTotal: Int? = nil
+    var totalTokens: Int? {
+        if let reportedTotal { return reportedTotal }
+        let parts = [inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens].compactMap { $0 }
+        guard !parts.isEmpty else { return nil }
+        var total = 0
+        for part in parts {
+            let (sum, overflow) = total.addingReportingOverflow(part)
+            guard part >= 0, !overflow else { return nil }
+            total = sum
+        }
+        return total
+    }
 }
 
 /// Antigravity 可选模型信息，供 UI 的切换菜单渲染。
 struct AntigravityModelInfo: Equatable, Identifiable {
     let id: String
     let name: String
+}
+
+enum CursorRequestCount: Equatable {
+    case limited(used: Int, total: Int)
+    case noReportedLimit
+    case unavailable
+
+    var fraction: String? {
+        guard case let .limited(used, total) = self else { return nil }
+        return "\(used)/\(total)"
+    }
+
+    func text(_ language: AppLanguage) -> String {
+        switch self {
+        case let .limited(used, total):
+            return language == .chinese ? "已用 \(used) / \(total) 次" : "\(used) / \(total) requests used"
+        case .noReportedLimit:
+            return language == .chinese ? "看板未提供次数上限" : "No request limit reported"
+        case .unavailable:
+            return language == .chinese ? "请求次数暂不可用" : "Request count unavailable"
+        }
+    }
 }
 
 /// 供 UI 消费的统一额度快照。两种计费模型的原始返回都会被归一化为此结构。
@@ -96,6 +130,9 @@ struct QuotaSnapshot: Equatable {
     var activeAntigravityModelId: String? = nil
     /// 最近 N 次请求的 token 消耗明细（仅支持的来源有值）。
     var recentRequests: [RecentRequest]? = nil
+    var historyUpdatedAt: Date? = nil
+    var historyRefreshFailed = false
+    var cursorRequestCount: CursorRequestCount? = nil
     /// LED 状态。
     var ledStatus: LEDStatus
 

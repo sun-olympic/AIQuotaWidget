@@ -23,6 +23,11 @@ final class AppSettings: ObservableObject {
 
     private let defaults: UserDefaults
 
+    var cursorDashboardEnabled: Bool {
+        get { defaults.bool(forKey: "settings.cursorDashboardEnabled") }
+        set { defaults.set(newValue, forKey: "settings.cursorDashboardEnabled") }
+    }
+
     /// 可选刷新间隔（秒）。
     static let intervalOptions: [TimeInterval] = [30, 60, 300, 600, 1800]
 

@@ -7,6 +7,7 @@ enum WidgetState: Equatable {
     case loaded(QuotaSnapshot)
     case notLoggedIn
     case needsReLogin
+    case protectedCursorSession
     case notInstalled
     case error(String)
 }
@@ -31,6 +32,13 @@ final class QuotaService: ObservableObject {
     @Published private(set) var lastUpdated: Date?
 
     private let settings: AppSettings
+    private lazy var dashboardWindow = CursorDashboardWindow()
+    private let dashboard: CursorDashboardUsage
+    private var historyTask: Task<Void, Never>?
+    private var historyAccount: String?
+    private var historyRecords: [RecentRequest]?
+    private var historyUpdatedAt: Date?
+    private var historyFailed = false
     private let credentialStore: CredentialStore
     private let fetchSnapshotOverride: ((ProductTab) async throws -> QuotaSnapshot)?
     private var timer: Timer?
@@ -44,7 +52,9 @@ final class QuotaService: ObservableObject {
 
     init(settings: AppSettings,
          credentialStore: CredentialStore = CredentialStore(),
+         dashboard: CursorDashboardUsage? = nil,
          fetchSnapshotOverride: ((ProductTab) async throws -> QuotaSnapshot)? = nil) {
+        self.dashboard = dashboard ?? CursorDashboardUsage()
         self.settings = settings
         self.credentialStore = credentialStore
         self.fetchSnapshotOverride = fetchSnapshotOverride
@@ -114,9 +124,20 @@ final class QuotaService: ObservableObject {
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
         refreshIDs.removeAll()
+        clearDashboardHistory()
     }
 
-    /// 手动刷新：立即刷新当前可见 Tab 并重置定时器。
+    func connectCursorDashboard() {
+        dashboardWindow.onDashboard = { [weak self] in
+            guard let self else { return }
+            self.clearDashboardHistory()
+            self.setState(.loading, for: .cursor)
+            self.settings.cursorDashboardEnabled = true
+            self.refresh(.cursor)
+        }
+        dashboardWindow.show()
+    }
+
     func refreshNow() {
         Task {
             await AntigravityCache.shared.clear()
@@ -199,7 +220,17 @@ final class QuotaService: ObservableObject {
             } else {
                 switch tab {
                 case .cursor:
-                    snapshot = try await fetchCursor()
+                    do {
+                        snapshot = try await fetchCursor()
+                        guard isCurrentRefresh(refreshID, for: tab) else { return }
+                        clearDashboardHistory()
+                    } catch CredentialError.protectedToken {
+                        guard settings.cursorDashboardEnabled else { throw CredentialError.protectedToken }
+                        let (quota, account) = try await dashboard.fetchQuota(mode: settings.cursorBillingMode)
+                        guard isCurrentRefresh(refreshID, for: tab) else { return }
+                        snapshot = quota
+                        prepareDashboardHistory(for: account, snapshot: &snapshot)
+                    }
                 case .codex:
                     snapshot = try await CodexProvider(settings: settings).fetch()
                     try Task.checkCancellation()
@@ -216,6 +247,11 @@ final class QuotaService: ObservableObject {
             }
             guard isCurrentRefresh(refreshID, for: tab) else { return }
             setState(.loaded(snapshot), for: tab)
+        } catch CredentialError.protectedToken {
+            guard isCurrentRefresh(refreshID, for: tab) else { return }
+            clearDashboardHistory()
+            settings.cursorDashboardEnabled = false
+            setState(.protectedCursorSession, for: tab)
         } catch QuotaError.needsReLogin {
             guard isCurrentRefresh(refreshID, for: tab) else { return }
             setState(.needsReLogin, for: tab)
@@ -232,11 +268,63 @@ final class QuotaService: ObservableObject {
         }
     }
 
+    private func clearDashboardHistory() {
+        historyTask?.cancel()
+        historyTask = nil
+        historyAccount = nil
+        historyRecords = nil
+        historyUpdatedAt = nil
+        historyFailed = false
+    }
+
+    private func prepareDashboardHistory(for account: String?, snapshot: inout QuotaSnapshot) {
+        if account != historyAccount { clearDashboardHistory() }
+        guard let account else {
+            snapshot.historyRefreshFailed = true
+            return
+        }
+        historyAccount = account
+        snapshot.recentRequests = historyRecords
+        snapshot.historyUpdatedAt = historyUpdatedAt
+        snapshot.historyRefreshFailed = historyFailed
+        guard historyTask == nil else { return }
+
+        historyTask = Task { [weak self, dashboard] in
+            do {
+                let rows = try await dashboard.recentRequests()
+                try Task.checkCancellation()
+                let owner = try await dashboard.accountID()
+                guard let self, !Task.isCancelled, self.historyAccount == account else { return }
+                if owner != account {
+                    self.clearDashboardHistory()
+                    self.setState(.loading, for: .cursor)
+                    self.refresh(.cursor)
+                    return
+                }
+                self.historyRecords = rows
+                self.historyUpdatedAt = Date()
+                self.historyFailed = false
+            } catch {
+                guard let self, !Task.isCancelled, self.historyAccount == account else { return }
+                self.historyFailed = true
+            }
+            guard let self else { return }
+            self.historyTask = nil
+            guard case .loaded(var current) = self.cursorState else { return }
+            current.recentRequests = self.historyRecords
+            current.historyUpdatedAt = self.historyUpdatedAt
+            current.historyRefreshFailed = self.historyFailed
+            self.cursorState = .loaded(current)
+        }
+    }
+
     private func fetchCursor() async throws -> QuotaSnapshot {
         let credentials: CursorCredentials
         do {
             credentials = try credentialStore.load()
-        } catch {
+        } catch CredentialError.databaseNotFound {
+            throw QuotaError.notLoggedIn
+        } catch CredentialError.accessTokenMissing {
             throw QuotaError.notLoggedIn
         }
         let client = AuthorizedHTTPClient(
@@ -267,25 +355,31 @@ final class QuotaService: ObservableObject {
         ])
         do {
             let data = try await client.send(request)
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let events = json["usageEventsDisplay"] as? [[String: Any]] else { return [] }
-            return Self.requestsFromLatestDay(events.compactMap { Self.parseUsageEvent($0) })
+            return try cursorUsageEvents(data)
         } catch { return [] }
+    }
+
+    static func cursorUsageEvents(_ data: Data) throws -> [RecentRequest] {
+        guard let events = JSONDigger(data)?.root["usageEventsDisplay"] as? [[String: Any]] else { throw QuotaError.decoding("Invalid Cursor usage events") }
+        let requests = events.compactMap(parseUsageEvent)
+        guard events.isEmpty || !requests.isEmpty else { throw QuotaError.decoding("Unrecognized Cursor usage events") }
+        return requestsFromLatestDay(requests)
     }
 
     private static func parseUsageEvent(_ event: [String: Any]) -> RecentRequest? {
         guard let model = event["model"] as? String,
-              let tsStr = event["timestamp"] as? String,
+              let tsStr = JSONDigger(event).string("timestamp"),
               let tsMs = Double(tsStr) else { return nil }
-        let tok = event["tokenUsage"] as? [String: Any]
+        let tok = JSONDigger(event).dict("tokenUsage")
         return RecentRequest(
             id: "\(tsStr)-\(model)",
             model: model,
             timestamp: Date(timeIntervalSince1970: tsMs / 1000),
-            inputTokens: tok?["inputTokens"] as? Int ?? 0,
-            outputTokens: tok?["outputTokens"] as? Int ?? 0,
-            cacheReadTokens: tok?["cacheReadTokens"] as? Int ?? 0,
-            cacheWriteTokens: tok?["cacheWriteTokens"] as? Int ?? 0
+            inputTokens: tok?.int("inputTokens"),
+            outputTokens: tok?.int("outputTokens"),
+            cacheReadTokens: tok?.int("cacheReadTokens"),
+            cacheWriteTokens: tok?.int("cacheWriteTokens"),
+            reportedTotal: tok?.int("totalTokens") ?? JSONDigger(event).int("totalTokens")
         )
     }
 

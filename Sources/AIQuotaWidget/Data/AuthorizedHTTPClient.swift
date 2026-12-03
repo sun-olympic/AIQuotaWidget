@@ -64,6 +64,7 @@ actor AuthorizedHTTPClient {
             needsReLogin = true
             throw QuotaError.needsReLogin
         }
+        try CredentialStore.requireUsableToken(refreshToken)
         let result = try await refresher.refresh(refreshToken: refreshToken)
         if result.shouldLogout {
             needsReLogin = true

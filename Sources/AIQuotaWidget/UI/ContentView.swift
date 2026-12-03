@@ -128,6 +128,13 @@ struct ContentView: View {
             placeholder(text: settings.t("state.notLoggedIn"),
                         subtitle: settings.t(loginHintKey(for: settings.selectedTab)),
                         systemImage: "person.crop.circle.badge.questionmark")
+        case .protectedCursorSession:
+            VStack(spacing: 8) {
+                placeholder(text: settings.t("cursor.protected.title"),
+                            subtitle: settings.t("cursor.protected.hint"),
+                            systemImage: "lock.shield")
+                Button(settings.t("cursor.protected.action")) { service.connectCursorDashboard() }
+            }
         case .needsReLogin:
             placeholder(text: settings.t("state.needsReLogin"),
                         subtitle: settings.t("state.needsReLogin.hint"),
@@ -154,9 +161,7 @@ struct ContentView: View {
     }
 
     private func loadedView(_ snapshot: QuotaSnapshot) -> some View {
-        let overrideText = (settings.selectedTab == .cursor && snapshot.mode == .legacy)
-            ? snapshot.primaryText.replacingOccurrences(of: " requests", with: "").replacingOccurrences(of: " / ", with: "/")
-            : nil
+        let overrideText = snapshot.cursorRequestCount?.fraction
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
                 WaterBallView(
@@ -176,6 +181,9 @@ struct ContentView: View {
                     settings: settings,
                     maxHeight: max(25.0, min(Double(windows.count) * 25.0, settings.selectedTab == .antigravity ? 120.0 : 56.0))
                 )
+            }
+            if snapshot.historyRefreshFailed {
+                Text(historyStatus(snapshot)).font(.caption2)
             }
             if let recent = snapshot.recentRequests, !recent.isEmpty {
                 RecentRequestsView(requests: recent, settings: settings)
@@ -229,7 +237,7 @@ struct ContentView: View {
             let df = DateFormatter()
             df.dateFormat = "yyyy-MM-dd HH:mm:ss"
             for r in rows {
-                csv += "\(df.string(from: r.timestamp)),\(r.model),\(r.inputTokens),\(r.outputTokens),\(r.cacheReadTokens),\(r.cacheWriteTokens),\(r.totalTokens)\n"
+                csv += "\(df.string(from: r.timestamp)),\(r.model),\(r.inputTokens.map(String.init) ?? ""),\(r.outputTokens.map(String.init) ?? ""),\(r.cacheReadTokens.map(String.init) ?? ""),\(r.cacheWriteTokens.map(String.init) ?? ""),\(r.totalTokens.map(String.init) ?? "")\n"
             }
             do {
                 try csv.write(to: url, atomically: true, encoding: .utf8)
@@ -276,9 +284,7 @@ struct ContentView: View {
     private var collapsedWaterBallData: CollapsedWaterBallData {
         switch service.state(for: settings.selectedTab) {
         case .loaded(let snapshot):
-            let overrideText = (settings.selectedTab == .cursor && snapshot.mode == .legacy)
-                ? snapshot.primaryText.replacingOccurrences(of: " requests", with: "").replacingOccurrences(of: " / ", with: "/")
-                : nil
+            let overrideText = snapshot.cursorRequestCount?.fraction
             return CollapsedWaterBallData(
                 percent: snapshot.clampedPercent,
                 leftLabel: settings.t("left.suffix"),
@@ -291,6 +297,13 @@ struct ContentView: View {
                 leftLabel: "...",
                 color: .blue,
                 centerTextOverride: nil
+            )
+        case .protectedCursorSession:
+            return CollapsedWaterBallData(
+                percent: 0,
+                leftLabel: "",
+                color: .secondary,
+                centerTextOverride: "—"
             )
         case .notLoggedIn, .needsReLogin, .notInstalled:
             return CollapsedWaterBallData(
@@ -335,8 +348,16 @@ struct ContentView: View {
             lines.append(toolName)
         }
 
+        if service.state(for: settings.selectedTab) == .protectedCursorSession {
+            lines.append(settings.t("cursor.protected.title"))
+            lines.append(settings.t("cursor.protected.hint"))
+        }
         if case let .loaded(snapshot) = service.state(for: settings.selectedTab) {
-            lines.append(snapshot.primaryText)
+            if snapshot.mode != .legacy || snapshot.cursorRequestCount == nil {
+                lines.append(snapshot.primaryText)
+            }
+            if let count = snapshot.cursorRequestCount { lines.append(count.text(settings.language)) }
+            if snapshot.historyRefreshFailed { lines.append(historyStatus(snapshot)) }
             if let resetAt = snapshot.resetAt {
                 lines.append("\(settings.t("reset.in")) \(Countdown.format(until: resetAt, settings: settings))")
             }
@@ -352,8 +373,8 @@ struct ContentView: View {
                     let time = RecentRequestsView.formatTime(req.timestamp)
                     var detail = "\(req.model)  \(tokens)  \(time)"
                     var parts: [String] = []
-                    if req.cacheReadTokens > 0 { parts.append("CR:\(fmtNum(req.cacheReadTokens))") }
-                    if req.cacheWriteTokens > 0 { parts.append("CW:\(fmtNum(req.cacheWriteTokens))") }
+                    if req.cacheReadTokens != 0 { parts.append("CR:\(fmtNum(req.cacheReadTokens))") }
+                    if req.cacheWriteTokens != 0 { parts.append("CW:\(fmtNum(req.cacheWriteTokens))") }
                     parts.append("\(settings.t("recent.input")):\(fmtNum(req.inputTokens))")
                     parts.append("\(settings.t("recent.output")):\(fmtNum(req.outputTokens))")
                     detail += "\n  " + parts.joined(separator: " / ")
@@ -386,6 +407,9 @@ struct ContentView: View {
             }
         }
         .contextMenu {
+            if service.state(for: settings.selectedTab) == .protectedCursorSession {
+                Button(settings.t("cursor.protected.action")) { service.connectCursorDashboard() }
+            }
             Button(settings.t("action.expand")) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
                     settings.isCollapsed = false
@@ -457,6 +481,12 @@ struct ContentView: View {
         }
     }
 
+    private func historyStatus(_ snapshot: QuotaSnapshot) -> String {
+        let label = settings.t("recent.refreshFailed")
+        guard let date = snapshot.historyUpdatedAt else { return label }
+        return label + " · " + settings.t("recent.lastSuccess") + " " + RecentRequestsView.formatTime(date)
+    }
+
     private var currentExpandedHeight: CGFloat {
         var height: CGFloat = 220
         guard case .loaded(let snapshot) = service.state(for: settings.selectedTab) else {
@@ -467,6 +497,7 @@ struct ContentView: View {
             let count = Double(windows.count)
             height += max(0.0, min(count * 25.0, maxSecondaryHeight) - 25.0)
         }
+        if snapshot.historyRefreshFailed { height += 22 }
         if let recent = snapshot.recentRequests, !recent.isEmpty {
             // 最近请求固定为 5 行视口，更多记录通过滚动查看。
             height += 18 + RecentRequestsView.viewportHeight

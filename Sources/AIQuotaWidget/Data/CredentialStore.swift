@@ -13,9 +13,11 @@ enum CredentialError: Error, LocalizedError {
     case databaseNotFound
     case openFailed
     case accessTokenMissing
+    case protectedToken
 
     var errorDescription: String? {
         switch self {
+        case .protectedToken: return "Cursor uses protected credentials"
         case .databaseNotFound: return "Cursor state database not found"
         case .openFailed: return "Failed to open Cursor state database (read-only)"
         case .accessTokenMissing: return "Access token not found, please sign in to Cursor"
@@ -34,6 +36,16 @@ struct CredentialStore {
     }
 
     func load() throws -> CursorCredentials {
+        let credentials = try readCredentials()
+        try Self.requireUsableToken(credentials.accessToken)
+        return credentials
+    }
+
+    func loadCachedEmail() throws -> String? {
+        try readCredentials().cachedEmail
+    }
+
+    private func readCredentials() throws -> CursorCredentials {
         guard FileManager.default.fileExists(atPath: dbURL.path) else {
             throw CredentialError.databaseNotFound
         }
@@ -59,6 +71,12 @@ struct CredentialStore {
             cachedEmail: nonEmpty(readValue(db: db, key: CredentialKeys.cachedEmail)),
             membershipType: nonEmpty(readValue(db: db, key: CredentialKeys.membershipType))
         )
+    }
+
+    static func requireUsableToken(_ token: String) throws {
+        if token.hasPrefix("cursor-safe-storage:") {
+            throw CredentialError.protectedToken
+        }
     }
 
     private func nonEmpty(_ value: String?) -> String? {

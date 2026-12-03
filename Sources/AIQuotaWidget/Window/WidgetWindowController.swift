@@ -93,6 +93,7 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
             let maxH = settings.selectedTab == .antigravity ? 120.0 : 56.0
             height += max(0.0, min(Double(windows.count) * 25.0, maxH) - 25.0)
         }
+        if snapshot.historyRefreshFailed { height += 22 }
         if let recent = snapshot.recentRequests, !recent.isEmpty {
             height += 18 + RecentRequestsView.viewportHeight
         }

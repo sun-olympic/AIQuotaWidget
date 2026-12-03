@@ -52,7 +52,8 @@ struct RecentRequestsView: View {
 
     // MARK: - Formatting
 
-    static func formatTokens(_ count: Int, lang: AppLanguage) -> String {
+    static func formatTokens(_ value: Int?, lang: AppLanguage) -> String {
+        guard let count = value else { return "—" }
         if lang == .chinese {
             if count >= 10_000 {
                 return String(format: "%.1f万", Double(count) / 10_000)
@@ -83,10 +84,10 @@ struct RecentRequestsView: View {
     private func tokenTooltip(_ req: RecentRequest) -> String {
         let n = Self.fmtNum
         var lines: [String] = []
-        if req.cacheReadTokens > 0 {
+        if req.cacheReadTokens != 0 {
             lines.append("Cache Read: \(n(req.cacheReadTokens))")
         }
-        if req.cacheWriteTokens > 0 {
+        if req.cacheWriteTokens != 0 {
             lines.append("Cache Write: \(n(req.cacheWriteTokens))")
         }
         lines.append("\(settings.t("recent.input")): \(n(req.inputTokens))")
@@ -95,7 +96,8 @@ struct RecentRequestsView: View {
         return lines.joined(separator: "\n")
     }
 
-    static func fmtNum(_ n: Int) -> String {
-        NumberFormatter.localizedString(from: NSNumber(value: n), number: .decimal)
+    static func fmtNum(_ n: Int?) -> String {
+        guard let n else { return "—" }
+        return NumberFormatter.localizedString(from: NSNumber(value: n), number: .decimal)
     }
 }

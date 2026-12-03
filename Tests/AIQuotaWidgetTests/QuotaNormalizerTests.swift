@@ -39,6 +39,8 @@ final class QuotaNormalizerTests: XCTestCase {
         // (500 - 262) / 500 * 100 = 47.6
         XCTAssertEqual(snapshot.remainingPercent, 47.6, accuracy: 0.001)
         XCTAssertEqual(snapshot.primaryText, "262 / 500 requests")
+        XCTAssertEqual(snapshot.cursorRequestCount?.fraction, "262/500")
+        XCTAssertEqual(snapshot.cursorRequestCount?.text(.chinese), "已用 262 / 500 次")
         XCTAssertEqual(snapshot.mode, .legacy)
         XCTAssertEqual(snapshot.planName, "PRO")
         XCTAssertNil(snapshot.onDemand)

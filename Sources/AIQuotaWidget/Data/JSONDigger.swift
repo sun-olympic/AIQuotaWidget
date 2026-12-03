@@ -31,7 +31,7 @@ struct JSONDigger {
 
     func int(_ key: String) -> Int? {
         if let n = root[key] as? Int { return n }
-        if let n = root[key] as? Double { return Int(n) }
+        if let n = root[key] as? Double { return Int(exactly: n.rounded(.towardZero)) }
         if let s = root[key] as? String { return Int(s) }
         return nil
     }

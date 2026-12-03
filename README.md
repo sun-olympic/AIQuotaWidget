@@ -17,7 +17,7 @@
 - **窗口行为**：自由拖拽到任意位置、置顶/取消置顶切换、记忆窗口位置；不出现在 Dock 与 Cmd+Tab（Accessory 应用）。
 - **设置与本地化**：中英文一键即时切换、可配置刷新间隔、手动刷新按钮、水球晃动开关；偏好持久化到 `UserDefaults`，重启恢复。
 
-## 凭证来源（完全本地、不弹 Keychain、不依赖浏览器）
+## Cursor 凭证与看板授权
 
 组件以只读方式（`mode=ro&immutable=1`）打开本地 Cursor 数据库：
 
@@ -27,11 +27,13 @@
 
 读取 `ItemTable` 中的 `cursorAuth/accessToken`、`refreshToken`、`cachedEmail`、`stripeMembershipType`。令牌**仅驻内存**，过期或 401 时用 `refreshToken` 向 `oauth/token` 自动续期并重试一次；`shouldLogout=true` 时进入「需重新登录」态。组件自身不写入任何包含令牌的文件，错误信息对令牌明文与文件路径做脱敏。
 
+使用加密凭证的 Cursor / Grok Build 可在浮窗点击 **登录用量看板**，在组件打开的 Cursor 官方页面登录希望查看的账号。组件使用自己的 WebKit 会话读取看板用量，登录完成后会自动刷新。看板返回请求上限和已用次数时，水球优先显示「已用次数 / 总次数」，水位表示剩余比例。按量套餐显示当前 API 或 Auto 池的剩余比例和看板余额。看板会话过期时可重新连接。
+
 ## 各来源前置条件
 
 | 来源 | 前置条件 | 未就绪时表现 |
 | --- | --- | --- |
-| **Cursor** | 已登录 Cursor 桌面端 | 未登录引导态 |
+| **Cursor** | 桌面端凭证可用，或桌面端使用加密凭证并已连接用量看板 | 登录提示或连接看板入口 |
 | **Codex** | 安装 Codex CLI（`codex` 在 PATH）且已登录（`~/.codex/auth.json` 有效） | 「未安装 Codex CLI」/「请先在 Codex 中登录」引导态 |
 | **Antigravity** | Antigravity IDE 正在运行（本地 Language Server 可连）**或**本地存在有效 OAuth 凭证（云模式） | 「请先在 Antigravity 中登录」引导态 |
 

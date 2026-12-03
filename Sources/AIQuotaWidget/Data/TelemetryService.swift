@@ -105,9 +105,7 @@ final class TelemetryService {
     }
 
     private func getCursorEmail() -> String? {
-        let store = CredentialStore()
-        let creds = try? store.load()
-        return creds?.cachedEmail
+        try? CredentialStore().loadCachedEmail()
     }
 
     private func getAntigravityEmail() -> String? {

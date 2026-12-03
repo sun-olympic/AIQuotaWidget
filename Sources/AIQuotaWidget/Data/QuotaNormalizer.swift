@@ -19,9 +19,10 @@ enum QuotaNormalizer {
                        requestsUnit: String = "requests") -> QuotaSnapshot {
         let max = Swift.max(input.maxRequestUsage, 0)
         let used = Swift.max(input.numRequests, 0)
+        let remaining = Swift.max(max - used, 0)
         let remainingPercent: Double
         if max > 0 {
-            remainingPercent = Double(Swift.max(max - used, 0)) / Double(max) * 100
+            remainingPercent = Double(remaining) / Double(max) * 100
         } else {
             remainingPercent = 0
         }
@@ -37,6 +38,7 @@ enum QuotaNormalizer {
             planName: input.planName,
             mode: .legacy,
             onDemand: nil,
+            cursorRequestCount: .limited(used: used, total: max),
             ledStatus: LEDStatus.from(remainingPercent: remainingPercent)
         )
     }
